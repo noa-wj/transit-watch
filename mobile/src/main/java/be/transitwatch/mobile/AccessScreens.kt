@@ -200,11 +200,6 @@ fun LoginScreen(initialMessage: String?, onLoggedIn: (Access.Session) -> Unit) {
 
 // ------------------------------------------------------------------ Administration
 
-private fun copy(context: Context, label: String, text: String) {
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    cm.setPrimaryClip(ClipData.newPlainText(label, text))
-    Toast.makeText(context, "Copié", Toast.LENGTH_SHORT).show()
-}
 
 private fun openUrl(context: Context, url: String) {
     try {
@@ -217,52 +212,31 @@ private fun openUrl(context: Context, url: String) {
 @Composable
 fun AdminScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    var reload by remember { mutableIntStateOf(0) }
-    var testers by remember { mutableStateOf<List<Access.Tester>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var newName by remember { mutableStateOf("") }
-    var created by remember { mutableStateOf<Pair<Access.Tester, String>?>(null) }
-
-    LaunchedEffect(reload) {
-        error = null
-        testers = try {
-            Access.fetchTesters()
-        } catch (e: Exception) {
-            error = "Impossible de charger la liste (connexion ?)"
-            null
-        }
-    }
-
-    LazyColumn(
+    Column(
         Modifier
             .fillMaxSize()
-            .imePadding(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 40.dp)
     ) {
-        item {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
-                }
-                Text("Gestion des accès", style = MaterialTheme.typography.headlineSmall)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 6.dp, end = 18.dp, top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
             }
+            Text("Gestion des accès", style = MaterialTheme.typography.headlineSmall)
         }
-
-        // --- App web de gestion (la plus simple)
-        item {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             AdminCard {
                 Text("🔑  App de gestion des accès", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Le plus simple : ajoute, coupe, rouvre un accès ou change un mot de passe en un geste, " +
-                        "sans toucher au fichier. Tout est enregistré directement.",
+                    "Ajoute un testeur, coupe ou rouvre un accès, change un mot de passe ou nomme un administrateur, " +
+                        "en un geste. Connecte-toi avec ton accès administrateur.",
                     color = Tw.TextDim,
                     fontSize = 13.sp,
                 )
@@ -273,115 +247,16 @@ fun AdminScreen(onBack: () -> Unit) {
                     shape = RoundedCornerShape(14.dp),
                 ) { Text("Ouvrir la gestion des accès", fontWeight = FontWeight.Bold) }
             }
-        }
-
-        // --- Créer un accès
-        item {
             AdminCard {
-                Text("➕  Créer un accès testeur", style = MaterialTheme.typography.titleMedium)
+                Text("🔒  Liste protégée", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Le code et le mot de passe sont liés au nom : la personne devra taper exactement ce nom.",
+                    "La liste des accès est chiffrée : elle ne contient aucun nom, code ou mot de passe lisible. " +
+                        "Seuls les administrateurs peuvent l'afficher, dans l'app de gestion, avec leur mot de passe. " +
+                        "Une coupure d'accès s'applique au téléphone et à la montre à leur prochaine ouverture.",
                     color = Tw.TextDim,
                     fontSize = 13.sp,
                 )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    label = { Text("Nom et prénom du testeur") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = accessFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = { created = Access.generate(newName) },
-                    enabled = newName.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Tw.Accent),
-                    shape = RoundedCornerShape(14.dp),
-                ) { Text("Générer le code et le mot de passe", fontWeight = FontWeight.Bold) }
-
-                created?.let { (t, pw) ->
-                    val forTester = "Transit Watch — ton accès testeur\nNom : ${t.name}\nCode d'accès : ${t.code}\nMot de passe : $pw"
-                    val line = Access.testerJson(t)
-                    Spacer(Modifier.height(14.dp))
-                    Text("1. À envoyer au testeur", fontWeight = FontWeight.Bold)
-                    Mono(forTester)
-                    OutlinedButton(onClick = { copy(context, "Accès", forTester) }) { Text("Copier le message") }
-                    Spacer(Modifier.height(10.dp))
-                    Text("2. À ajouter dans la liste des accès", fontWeight = FontWeight.Bold)
-                    Text(
-                        "Ouvre la liste sur GitHub et colle cette ligne dans \"testers\" (avec une virgule entre deux lignes), puis « Commit changes ».",
-                        color = Tw.TextDim,
-                        fontSize = 13.sp,
-                    )
-                    Mono(line)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { copy(context, "Ligne", line) }) { Text("Copier la ligne") }
-                        Button(
-                            onClick = { openUrl(context, Access.EDIT_URL) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Tw.Accent2),
-                        ) { Text("Ouvrir la liste") }
-                    }
-                    Text(
-                        "Le mot de passe n'est pas enregistré : note-le avant de quitter cet écran.",
-                        color = Tw.Orange,
-                        fontSize = 12.sp,
-                    )
-                }
-            }
-        }
-
-        // --- Désactiver / rouvrir
-        item {
-            AdminCard {
-                Text("🔒  Désactiver ou rouvrir un accès", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Dans la liste sur GitHub, mets \"active\": false pour couper l'accès (l'app se bloque " +
-                        "à sa prochaine ouverture, téléphone et montre) ou \"active\": true pour le rouvrir. " +
-                        "Code perdu ? Génère un nouvel accès pour la même personne et remplace sa ligne.",
-                    color = Tw.TextDim,
-                    fontSize = 13.sp,
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { openUrl(context, Access.EDIT_URL) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Tw.Accent),
-                    ) { Text("Modifier la liste") }
-                    OutlinedButton(onClick = { reload++ }) { Text("Actualiser") }
-                }
-            }
-        }
-
-        item { SectionLabel("Accès actuels", Modifier.padding(top = 4.dp)) }
-        error?.let { e -> item { Text(e, color = Tw.Red, fontSize = 14.sp) } }
-        val list = testers
-        if (list == null && error == null) {
-            item { CircularProgressIndicator(Modifier.size(24.dp), color = Tw.Accent) }
-        }
-        items(list.orEmpty()) { t ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Tw.Surface)
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(t.name, fontWeight = FontWeight.SemiBold)
-                    Text(t.code, color = Tw.TextDim, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
-                }
-                if (t.admin) {
-                    Badge("Admin", Tw.Accent2)
-                    Spacer(Modifier.width(6.dp))
-                }
-                Badge(if (t.active) "Actif" else "Désactivé", if (t.active) Tw.Green else Tw.Red)
             }
         }
     }
@@ -400,31 +275,4 @@ private fun AdminCard(content: @Composable () -> Unit) {
     ) { content() }
 }
 
-@Composable
-private fun Mono(text: String) {
-    Text(
-        text,
-        fontFamily = FontFamily.Monospace,
-        fontSize = 12.sp,
-        color = Tw.Text,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Tw.Bg)
-            .padding(12.dp),
-    )
-}
 
-@Composable
-private fun Badge(text: String, color: Color) {
-    Text(
-        text,
-        color = color,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(color.copy(alpha = 0.15f))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-    )
-}

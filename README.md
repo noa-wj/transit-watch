@@ -38,8 +38,8 @@ Tant que l'app n'est pas sur les stores, elle est réservée aux personnes autor
 
 - chaque testeur reçoit de l'équipe un **code d'accès** + un **mot de passe**, liés à **son nom** ;
 - il se connecte au premier lancement sur le téléphone ; la montre suit automatiquement le téléphone ;
-- la liste des accès est le fichier [`access.json`](access.json) : `"active": false` coupe un accès (l'app se bloque à la prochaine ouverture), `"active": true` le rouvre ;
-- l'administrateur crée les nouveaux accès depuis l'app (**Réglages → Gérer les accès**). Les mots de passe ne sont jamais stockés en clair.
+- la liste des accès (`access.json`) est **chiffrée** : elle ne contient aucun nom, code ou mot de passe lisible, seulement des empreintes. Seuls les administrateurs peuvent l'afficher ;
+- elle se gère avec l'**[app de gestion des accès](https://noa-wj.github.io/transit-watch/acces/)** (ajouter, couper, rouvrir, nouveau mot de passe, administrateurs).
 
 ## Utilisation
 

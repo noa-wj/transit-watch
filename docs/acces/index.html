@@ -116,7 +116,7 @@
     <div class="center">
       <img src="icon.svg" class="logo" style="width:84px;height:84px;border-radius:26px" alt="">
       <h1 style="margin:14px 0 4px">Transit Watch</h1>
-      <p class="muted">Gestion des accès testeurs. Réservé aux administrateurs.</p>
+      <p class="muted">Gestion des accès testeurs. Réservé aux administrateurs.<br>La liste est chiffrée : elle ne s'affiche qu'après connexion.</p>
     </div>
     <div class="card" style="margin-top:22px">
       <label class="f" for="lName">Nom et prénom</label>
@@ -238,6 +238,7 @@ const OWNER = "noa-wj", REPO = "transit-watch", PATH = "access.json", BRANCH = "
 const API = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${PATH}`;
 const RAW = `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${PATH}`;
 const APK = `https://github.com/${OWNER}/${REPO}/releases/latest/download/TransitWatch-telephone.apk`;
+const ITER = 100000;
 
 const $ = s => document.querySelector(s);
 const store = {
@@ -246,40 +247,64 @@ const store = {
   del(k){ try { localStorage.removeItem(k); } catch(e){} },
 };
 
-let doc = null;      // contenu complet de access.json
-let sha = null;      // version GitHub du fichier (nécessaire pour écrire)
-let me = null;       // administrateur connecté
+let doc = null;      // access.json (chiffré)
+let sha = null;      // version GitHub du fichier
+let master = null;   // clé de la liste, uniquement en mémoire après connexion admin
+let people = [];     // [{entry, name, code}] déchiffrés
+let me = null;
 let busy = false;
 
-// ------------------------------------------------------------ outils
+// ------------------------------------------------------------ chiffrement (identique à l'app Android)
+const enc = new TextEncoder(), dec = new TextDecoder();
 const normCode = c => c.trim().toUpperCase().replace(/\s+/g, "");
 const normName = n => n.normalize("NFD").replace(/\p{Mn}+/gu, "").toLowerCase().replace(/-/g, " ").replace(/\s+/g, " ").trim();
-async function sha256(code, pw){
-  const data = new TextEncoder().encode(`${normCode(code)}:${pw.trim()}`);
-  const buf = await crypto.subtle.digest("SHA-256", data);
-  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+const toB64 = u8 => { let s = ""; u8.forEach(b => s += String.fromCharCode(b)); return btoa(s); };
+const fromB64 = b => Uint8Array.from(atob(b.replace(/\s/g, "")), c => c.charCodeAt(0));
+async function idFor(code){ return hex(await crypto.subtle.digest("SHA-256", enc.encode("tw-id:" + normCode(code)))); }
+async function pbkdf2(pw, salt){
+  const k = await crypto.subtle.importKey("raw", enc.encode(pw.trim()), "PBKDF2", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt: enc.encode(salt), iterations: ITER, hash: "SHA-256" }, k, 256));
 }
-function rand(chars, n){
-  const a = new Uint32Array(n); crypto.getRandomValues(a);
-  return [...a].map(x => chars[x % chars.length]).join("");
+const verifier = async (name, code, pw) => hex(await pbkdf2(pw, `tw-v:${normCode(code)}:${normName(name)}`));
+const kek = (code, pw) => pbkdf2(pw, "tw-k:" + normCode(code));
+async function seal(keyRaw, data){
+  const key = await crypto.subtle.importKey("raw", keyRaw, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, data));
+  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return toB64(out);
 }
+async function open_(keyRaw, b64){
+  const all = fromB64(b64);
+  const key = await crypto.subtle.importKey("raw", keyRaw, "AES-GCM", false, ["decrypt"]);
+  return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: all.slice(0, 12) }, key, all.slice(12)));
+}
+function rand(chars, n){ const a = new Uint32Array(n); crypto.getRandomValues(a); return [...a].map(x => chars[x % chars.length]).join(""); }
 const newCode = () => "TW-" + rand("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 5);
-const newPass = () => rand("abcdefghjkmnpqrstuvwxyz23456789", 8);
-const b64decode = b => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g, "")), c => c.charCodeAt(0)));
-function b64encode(str){
-  const bytes = new TextEncoder().encode(str); let s = "";
-  bytes.forEach(b => s += String.fromCharCode(b)); return btoa(s);
+const newPass = () => rand("abcdefghjkmnpqrstuvwxyz23456789", 10);
+
+/** Fabrique une ligne chiffrée complète pour une personne. */
+async function makeEntry(name, code, pw, admin, active = true){
+  const e = {
+    id: await idFor(code),
+    v: await verifier(name, code, pw),
+    active,
+    n: await seal(master, enc.encode(JSON.stringify({ name, code }))),
+  };
+  if (admin) e.w = await seal(await kek(code, pw), master);
+  return e;
 }
+
+// ------------------------------------------------------------ outils d'affichage
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function toast(msg){
   const t = $("#toast"); t.textContent = msg; t.classList.remove("hidden");
-  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), 2600);
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), 2800);
 }
-const open = id => $(id).classList.remove("hidden");
-const close = el => el.closest(".modal").classList.add("hidden");
-document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => close(b));
+const show = id => $(id).classList.remove("hidden");
+const hide = id => $(id).classList.add("hidden");
+document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.closest(".modal").classList.add("hidden"));
 document.querySelectorAll(".modal").forEach(m => m.addEventListener("click", e => { if (e.target === m) m.classList.add("hidden"); }));
-
 const token = () => store.get("tw_token");
 
 // ------------------------------------------------------------ GitHub
@@ -288,68 +313,73 @@ async function load(){
   if (t){
     const r = await fetch(`${API}?ref=${BRANCH}&t=${Date.now()}`, {
       headers: { Authorization: `Bearer ${t}`, Accept: "application/vnd.github+json" }, cache: "no-store" });
-    if (r.status === 401 || r.status === 403){
-      store.del("tw_token"); toast("Clé GitHub refusée ou expirée : reconnecte GitHub."); return load();
-    }
+    if (r.status === 401 || r.status === 403){ store.del("tw_token"); toast("Clé GitHub refusée ou expirée : reconnecte GitHub."); return load(); }
     if (!r.ok) throw new Error("GitHub " + r.status);
-    const j = await r.json(); sha = j.sha; doc = JSON.parse(b64decode(j.content));
+    const j = await r.json(); sha = j.sha; doc = JSON.parse(dec.decode(fromB64(j.content)));
   } else {
     const r = await fetch(`${RAW}?t=${Date.now()}`, { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     doc = await r.json(); sha = null;
   }
-  if (!Array.isArray(doc.testers)) doc.testers = [];
+  if (!Array.isArray(doc.entries)) doc.entries = [];
+}
+
+async function decryptAll(){
+  people = [];
+  for (const e of doc.entries){
+    let name = "(illisible)", code = "?";
+    try { const o = JSON.parse(dec.decode(await open_(master, e.n))); name = o.name; code = o.code; } catch(err){}
+    people.push({ entry: e, name, code });
+  }
 }
 
 async function save(message){
-  if (!token()){ open("#mToken"); throw new Error("no-token"); }
-  const body = { message, branch: BRANCH, sha,
-    content: b64encode(JSON.stringify(doc, null, 2) + "\n") };
+  const body = { message, branch: BRANCH, sha, content: toB64(enc.encode(JSON.stringify(doc, null, 2) + "\n")) };
   const r = await fetch(API, { method: "PUT",
     headers: { Authorization: `Bearer ${token()}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
     body: JSON.stringify(body) });
   if (r.status === 409 || r.status === 422){
-    await load(); render();
+    await load(); await decryptAll(); render();
     throw new Error("La liste a changé entre-temps. Elle vient d'être rechargée : refais la modification.");
   }
-  if (r.status === 401 || r.status === 403) throw new Error("Clé GitHub refusée : vérifie qu'elle a « Contents : Read and write » sur transit-watch.");
+  if (r.status === 401 || r.status === 403) throw new Error("Clé GitHub refusée : vérifie « Contents : Read and write » sur transit-watch.");
   if (!r.ok) throw new Error("Échec de l'enregistrement (GitHub " + r.status + ").");
-  const j = await r.json(); sha = j.content.sha;
+  sha = (await r.json()).content.sha;
 }
 
-/** Applique une modification, l'enregistre et annule en cas d'échec. */
+/** Applique une modification, l'enregistre, et annule si l'enregistrement échoue. */
 async function change(mutate, message, okMsg){
-  if (busy) return;
-  if (!token()){ open("#mToken"); return false; }
+  if (busy) return false;
+  if (!token()){ openToken(); return false; }
   const backup = JSON.stringify(doc);
   busy = true;
-  try { mutate(); render(); await save(message); toast(okMsg); return true; }
-  catch(e){ doc = JSON.parse(backup); render(); if (e.message !== "no-token") toast(e.message); return false; }
+  try { await mutate(); await decryptAll(); render(); await save(message); toast(okMsg); return true; }
+  catch(e){ doc = JSON.parse(backup); await decryptAll(); render(); toast(e.message); return false; }
   finally { busy = false; }
 }
 
 // ------------------------------------------------------------ affichage
 function render(){
-  const list = doc ? doc.testers : [];
+  const list = people;
   $("#sTotal").textContent = list.length;
-  $("#sOn").textContent = list.filter(t => t.active !== false).length;
-  $("#sOff").textContent = list.filter(t => t.active === false).length;
+  $("#sOn").textContent = list.filter(p => p.entry.active !== false).length;
+  $("#sOff").textContent = list.filter(p => p.entry.active === false).length;
   $("#tokenBanner").classList.toggle("hidden", !!token());
   const q = normName($("#q").value);
-  const shown = list.map((t, i) => [t, i]).filter(([t]) => !q || normName(t.name + " " + t.code).includes(q));
+  const shown = list.map((p, i) => [p, i]).filter(([p]) => !q || normName(p.name + " " + p.code).includes(q));
   $("#empty").textContent = list.length === 0 ? "Aucun accès pour l'instant." : shown.length === 0 ? "Aucun résultat." : "";
-  $("#list").innerHTML = shown.map(([t, i]) => {
-    const on = t.active !== false;
-    const initials = t.name.split(/\s+/).map(w => w[0] || "").join("").slice(0, 2).toUpperCase();
-    const isMe = me && t.code === me.code;
+  $("#list").innerHTML = shown.map(([p, i]) => {
+    const on = p.entry.active !== false, admin = !!p.entry.w;
+    const initials = p.name.split(/\s+/).map(w => w[0] || "").join("").slice(0, 2).toUpperCase();
+    const isMe = me && p.entry.id === me.id;
     return `<div class="row ${on ? "" : "off"}">
       <div class="head">
         <div class="avatar">${esc(initials)}</div>
         <div class="who">
-          <div class="name">${esc(t.name)}${isMe ? ' <span class="muted" style="font-size:12px">(toi)</span>' : ""}</div>
-          <div class="code">${esc(t.code)}</div>
+          <div class="name">${esc(p.name)}${isMe ? ' <span class="muted" style="font-size:12px">(toi)</span>' : ""}</div>
+          <div class="code">${esc(p.code)}</div>
         </div>
-        ${t.admin ? '<span class="badge b-admin">Admin</span>' : ""}
+        ${admin ? '<span class="badge b-admin">Admin</span>' : ""}
         <span class="badge ${on ? "b-on" : "b-off"}">${on ? "Actif" : "Coupé"}</span>
         <label class="switch" title="${on ? "Couper l'accès" : "Rouvrir l'accès"}">
           <input type="checkbox" ${on ? "checked" : ""} data-toggle="${i}" ${isMe ? "disabled" : ""}><i></i>
@@ -357,7 +387,7 @@ function render(){
       </div>
       <div class="actions">
         <button class="btn ghost small" data-reset="${i}">🔁 Nouveau mot de passe</button>
-        <button class="btn ghost small" data-admin="${i}" ${isMe ? "disabled" : ""}>${t.admin ? "Retirer admin" : "Rendre admin"}</button>
+        <button class="btn ghost small" data-admin="${i}" ${isMe ? "disabled" : ""}>${admin ? "Retirer admin" : "Rendre admin"}</button>
         <button class="btn ghost small" data-del="${i}" ${isMe ? "disabled" : ""} style="color:var(--red)">Supprimer</button>
       </div>
     </div>`;
@@ -366,81 +396,87 @@ function render(){
 
 $("#list").addEventListener("change", async e => {
   const i = e.target.dataset.toggle; if (i === undefined) return;
-  const t = doc.testers[+i]; const on = e.target.checked;
-  await change(() => { t.active = on; },
-    `Accès ${on ? "rouvert" : "coupé"} : ${t.name}`,
-    on ? `Accès rouvert pour ${t.name}` : `Accès coupé pour ${t.name}`);
+  const p = people[+i]; const on = e.target.checked;
+  await change(() => { p.entry.active = on; }, `Accès ${on ? "rouvert" : "coupé"}`,
+    on ? `Accès rouvert pour ${p.name}` : `Accès coupé pour ${p.name}`);
 });
 
 $("#list").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.del !== undefined){
-    const t = doc.testers[+b.dataset.del];
-    confirmBox(`Supprimer ${t.name} ?`,
-      "Son code ne fonctionnera plus. Pour une coupure temporaire, utilise plutôt l'interrupteur.",
-      () => change(() => { doc.testers.splice(+b.dataset.del, 1); }, `Accès supprimé : ${t.name}`, "Accès supprimé"));
+    const p = people[+b.dataset.del];
+    confirmBox(`Supprimer ${p.name} ?`, "Son code ne fonctionnera plus. Pour une coupure temporaire, utilise plutôt l'interrupteur.",
+      () => change(() => { doc.entries.splice(doc.entries.indexOf(p.entry), 1); }, "Accès supprimé", "Accès supprimé"));
   }
   if (b.dataset.admin !== undefined){
-    const t = doc.testers[+b.dataset.admin];
-    change(() => { t.admin = !t.admin; }, `Droits admin ${t.admin ? "retirés" : "donnés"} : ${t.name}`,
-      t.admin ? "Droits admin retirés" : "Droits admin donnés");
+    const p = people[+b.dataset.admin];
+    if (p.entry.w){
+      confirmBox(`Retirer les droits admin de ${p.name} ?`, "Son accès à l'app reste actif.",
+        () => change(() => { delete p.entry.w; }, "Droits admin retirés", "Droits admin retirés"));
+    } else {
+      confirmBox(`Rendre ${p.name} administrateur ?`, "Un nouveau mot de passe va être créé pour lui (nécessaire pour qu'il puisse ouvrir la liste chiffrée).",
+        () => resetPass(p, true));
+    }
   }
   if (b.dataset.reset !== undefined){
-    const t = doc.testers[+b.dataset.reset];
-    confirmBox(`Nouveau mot de passe pour ${t.name} ?`,
-      "L'ancien mot de passe ne fonctionnera plus. Le code d'accès reste le même.",
-      async () => {
-        const pw = newPass(); const h = await sha256(t.code, pw);
-        const ok = await change(() => { t.hash = h; t.active = true; }, `Nouveau mot de passe : ${t.name}`, "Mot de passe changé");
-        if (ok) showCreds(t, pw, "Nouveau mot de passe 🔁");
-      });
+    const p = people[+b.dataset.reset];
+    confirmBox(`Nouveau mot de passe pour ${p.name} ?`, "L'ancien mot de passe ne fonctionnera plus. Le code d'accès reste le même.",
+      () => resetPass(p, !!p.entry.w));
   }
 });
 
-function confirmBox(title, text, go){
-  $("#kTitle").textContent = title; $("#kText").textContent = text;
-  $("#kGo").onclick = () => { $("#mConfirm").classList.add("hidden"); go(); };
-  open("#mConfirm");
+async function resetPass(p, admin){
+  const pw = newPass(); let fresh;
+  const ok = await change(async () => {
+    fresh = await makeEntry(p.name, p.code, pw, admin, true);
+    doc.entries[doc.entries.indexOf(p.entry)] = fresh;
+  }, admin ? "Mot de passe administrateur changé" : "Mot de passe changé", "Nouveau mot de passe créé");
+  if (ok) showCreds(p.name, p.code, pw, admin ? "Nouveau mot de passe (admin) 🔁" : "Nouveau mot de passe 🔁");
 }
 
-function showCreds(t, pw, title){
-  const msg = `Transit Watch — ton accès testeur\n\n1. Installe l'app : ${APK}\n2. Connecte-toi avec :\nNom : ${t.name}\nCode d'accès : ${t.code}\nMot de passe : ${pw}`;
+function confirmBox(title, text, go){
+  $("#kTitle").textContent = title; $("#kText").textContent = text;
+  $("#kGo").onclick = () => { hide("#mConfirm"); go(); };
+  show("#mConfirm");
+}
+
+function showCreds(name, code, pw, title){
+  const msg = `Transit Watch — ton accès testeur\n\n1. Installe l'app : ${APK}\n2. Connecte-toi avec :\nNom : ${name}\nCode d'accès : ${code}\nMot de passe : ${pw}\n\nCes informations sont personnelles : ne les partage pas.`;
   $("#cTitle").textContent = title; $("#cMsg").textContent = msg;
   $("#cWa").href = "https://wa.me/?text=" + encodeURIComponent(msg);
   $("#cCopy").onclick = async () => { try { await navigator.clipboard.writeText(msg); toast("Copié"); } catch(e){ toast("Copie impossible : sélectionne le texte"); } };
   $("#cShare").classList.toggle("hidden", !navigator.share);
   $("#cShare").onclick = () => navigator.share({ title: "Accès Transit Watch", text: msg }).catch(() => {});
-  open("#mCreds");
+  show("#mCreds");
 }
 
 // ------------------------------------------------------------ nouvel accès
 $("#btnNew").onclick = () => {
-  if (!token()){ open("#mToken"); return; }
+  if (!token()){ openToken(); return; }
   $("#nName").value = ""; $("#nAdmin").checked = false; $("#nErr").textContent = "";
-  open("#mNew"); setTimeout(() => $("#nName").focus(), 50);
+  show("#mNew"); setTimeout(() => $("#nName").focus(), 50);
 };
 $("#nGo").onclick = async () => {
-  const name = $("#nName").value.trim().replace(/\s+/g, " ").replace(/"/g, "");
+  const name = $("#nName").value.trim().replace(/\s+/g, " ");
   if (name.length < 2){ $("#nErr").textContent = "Entre le nom et prénom."; return; }
-  if (doc.testers.some(t => normName(t.name) === normName(name))){
+  if (people.some(p => normName(p.name) === normName(name))){
     $("#nErr").textContent = "Cette personne a déjà un accès : utilise « Nouveau mot de passe » sur sa ligne."; return;
   }
-  let code; do { code = newCode(); } while (doc.testers.some(t => t.code === code));
-  const pw = newPass();
-  const t = { name, code, hash: await sha256(code, pw), active: true, admin: $("#nAdmin").checked };
+  const codes = new Set(people.map(p => p.code)); let code; do { code = newCode(); } while (codes.has(code));
+  const pw = newPass(), admin = $("#nAdmin").checked;
   $("#nGo").disabled = true;
-  const ok = await change(() => { doc.testers.push(t); }, `Nouvel accès : ${name}`, "Accès créé");
+  const ok = await change(async () => { doc.entries.push(await makeEntry(name, code, pw, admin)); }, "Nouvel accès", "Accès créé");
   $("#nGo").disabled = false;
-  if (ok){ $("#mNew").classList.add("hidden"); showCreds(t, pw, "Accès créé ✅"); }
+  if (ok){ hide("#mNew"); showCreds(name, code, pw, "Accès créé ✅"); }
 };
 
 // ------------------------------------------------------------ clé GitHub
 function openToken(){
   $("#tVal").value = ""; $("#tErr").textContent = "";
-  $("#tForget").classList.toggle("hidden", !token()); open("#mToken");
+  $("#tForget").classList.toggle("hidden", !token()); show("#mToken");
 }
 $("#btnGithub").onclick = openToken; $("#bannerBtn").onclick = openToken;
-$("#tForget").onclick = () => { store.del("tw_token"); toast("Clé oubliée sur cet appareil"); $("#mToken").classList.add("hidden"); refresh(); };
+$("#tForget").onclick = () => { store.del("tw_token"); toast("Clé oubliée sur cet appareil"); hide("#mToken"); render(); };
 $("#tGo").onclick = async () => {
   const v = $("#tVal").value.trim(); if (!v){ $("#tErr").textContent = "Colle la clé."; return; }
   $("#tGo").disabled = true; $("#tErr").textContent = "";
@@ -449,63 +485,47 @@ $("#tGo").onclick = async () => {
     if (!r.ok) throw new Error("Clé refusée par GitHub (" + r.status + ").");
     const j = await r.json();
     if (j.permissions && j.permissions.push === false) throw new Error("La clé n'a pas le droit d'écrire : coche « Contents : Read and write ».");
-    store.set("tw_token", v); $("#mToken").classList.add("hidden"); toast("GitHub connecté ✅"); refresh();
+    store.set("tw_token", v); hide("#mToken"); toast("GitHub connecté ✅");
+    await load(); await decryptAll(); render();
   } catch(e){ $("#tErr").textContent = e.message; }
   finally { $("#tGo").disabled = false; }
 };
 
 // ------------------------------------------------------------ connexion admin
-async function refresh(){
-  $("#list").innerHTML = '<div class="center" style="padding:30px"><div class="spin" style="margin:auto"></div></div>';
-  try { await load(); render(); }
-  catch(e){ $("#list").innerHTML = ""; $("#empty").textContent = "Impossible de charger la liste (connexion ?)."; }
-}
-$("#btnReload").onclick = refresh;
+$("#btnReload").onclick = async () => {
+  try { await load(); await decryptAll(); render(); toast("Liste à jour"); } catch(e){ toast("Impossible de charger la liste"); }
+};
 $("#q").oninput = render;
-$("#btnLogout").onclick = () => { store.del("tw_admin"); location.reload(); };
-
-async function checkAdmin(name, code, hash){
-  await load();
-  const t = doc.testers.find(x => x.code === normCode(code));
-  if (!t) return "Code d'accès inconnu.";
-  if (normName(t.name) !== normName(name)) return "Ce code n'est pas lié à ce nom.";
-  if (t.hash !== hash) return "Mot de passe incorrect.";
-  if (t.active === false) return "Cet accès est désactivé.";
-  if (!t.admin) return "Cet accès n'est pas administrateur.";
-  return null;
-}
+$("#btnLogout").onclick = () => { master = null; people = []; location.reload(); };
 
 $("#lBtn").onclick = async () => {
-  const name = $("#lName").value, code = $("#lCode").value, pass = $("#lPass").value;
-  if (!name.trim() || !code.trim() || !pass.trim()){ $("#lErr").textContent = "Remplis les trois champs."; return; }
-  $("#lBtn").disabled = true; $("#lErr").textContent = "";
+  const name = $("#lName").value, code = normCode($("#lCode").value), pass = $("#lPass").value;
+  if (!name.trim() || !code || !pass.trim()){ $("#lErr").textContent = "Remplis les trois champs."; return; }
+  $("#lBtn").disabled = true; $("#lBtn").textContent = "Vérification…"; $("#lErr").textContent = "";
   try {
-    const h = await sha256(code, pass);
-    const err = await checkAdmin(name, code, h);
-    if (err){ $("#lErr").textContent = err; return; }
-    me = { name: name.trim(), code: normCode(code), hash: h };
-    store.set("tw_admin", JSON.stringify(me)); start();
-  } catch(e){ $("#lErr").textContent = "Pas de connexion internet."; }
-  finally { $("#lBtn").disabled = false; }
+    try { await load(); } catch(e){ $("#lErr").textContent = "Pas de connexion internet."; return; }
+    const id = await idFor(code);
+    const e = doc.entries.find(x => x.id === id);
+    if (!e){ $("#lErr").textContent = "Code d'accès inconnu."; return; }
+    if (e.v !== await verifier(name, code, pass)){ $("#lErr").textContent = "Nom ou mot de passe incorrect."; return; }
+    if (e.active === false){ $("#lErr").textContent = "Cet accès est désactivé."; return; }
+    if (!e.w){ $("#lErr").textContent = "Cet accès n'est pas administrateur."; return; }
+    try { master = await open_(await kek(code, pass), e.w); }
+    catch(err){ $("#lErr").textContent = "Impossible d'ouvrir la liste avec ce mot de passe."; return; }
+    me = { id, name: name.trim() };
+    store.set("tw_last", JSON.stringify({ name: name.trim(), code }));   // pour pré-remplir (jamais le mot de passe)
+    $("#lPass").value = "";
+    await decryptAll();
+    hide("#login"); show("#app");
+    $("#whoami").textContent = "Connecté : " + me.name;
+    render();
+  } finally { $("#lBtn").disabled = false; $("#lBtn").textContent = "Se connecter"; }
 };
 $("#lPass").addEventListener("keydown", e => { if (e.key === "Enter") $("#lBtn").click(); });
 
-function start(){
-  $("#login").classList.add("hidden"); $("#app").classList.remove("hidden");
-  $("#whoami").textContent = "Connecté : " + me.name;
-  refresh();
-}
-
-(async () => {
-  try { me = JSON.parse(store.get("tw_admin") || "null"); } catch(e){ me = null; }
-  if (me){
-    try {
-      const err = await checkAdmin(me.name, me.code, me.hash);
-      if (!err){ start(); return; }
-      store.del("tw_admin"); $("#lErr").textContent = err;
-    } catch(e){ start(); return; }   // hors connexion : on garde la session
-  }
-  $("#login").classList.remove("hidden");
+(() => {
+  try { const l = JSON.parse(store.get("tw_last") || "null"); if (l){ $("#lName").value = l.name; $("#lCode").value = l.code; } } catch(e){}
+  show("#login");
 })();
 </script>
 </body>

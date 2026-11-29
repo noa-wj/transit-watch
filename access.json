@@ -1,12 +1,13 @@
 {
-  "info": "Liste des personnes autorisées à utiliser Transit Watch. Mettre active à false pour couper un accès, true pour le rouvrir. Le mot de passe n'est jamais stocké en clair (hash SHA-256 de CODE:motdepasse).",
-  "testers": [
+  "version": 2,
+  "info": "Liste des accès Transit Watch, chiffrée : aucun nom, code ou mot de passe n'y apparaît en clair. À gérer uniquement avec l'app de gestion des accès.",
+  "entries": [
     {
-      "name": "Alan Duroisin",
-      "code": "TW-Y579H",
-      "hash": "ec3b5e8b2734a8e49fe8f9250d229dd05c40a323145abe948c8594cb6a26e3a4",
+      "id": "7f2d0182bcb0a1469ed101d5f0c6d3bb943a0d0df5cf30bf962e63227ee2179f",
+      "v": "6b6bda8f1492d6fc5b9025c7dc7a50809150887c3aca954947964e738993deb8",
       "active": true,
-      "admin": true
+      "n": "u2LCkx2klb4G6RwQUk4RsS5bu8nf5C/fO1E4udlu9RpEy7lSogOeUZFzj3sPzPo2mGjWGh+mURWJf4EFuMeoTBT5v3+KXw==",
+      "w": "PSfoqbcCd5MBpJBRE/zsJsLJZyhAD924ba9m7isrFUI5cR3pZOeBS4S2LFwPaZqwQ+j3KjMD5nhH0/YD"
     }
   ]
 }

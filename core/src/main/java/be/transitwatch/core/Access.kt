@@ -7,34 +7,36 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 /**
  * Accès testeurs (même principe que Repère) : tant que l'app n'est pas sur les stores,
  * chaque personne reçoit de l'équipe un code d'accès + un mot de passe, liés à son nom.
  *
- * La liste des accès est le fichier access.json du dépôt GitHub. L'administrateur
- * peut y désactiver un accès (active = false) ou le rouvrir (active = true),
- * sans republier l'app. Les mots de passe ne sont jamais stockés en clair.
+ * La liste des accès est le fichier access.json du dépôt GitHub, chiffré : il ne contient
+ * que des empreintes (aucun nom, code ou mot de passe lisible). Elle se gère uniquement
+ * avec l'app web de gestion des accès (ADMIN_URL), réservée aux administrateurs.
  */
 object Access {
 
     const val ACCESS_URL = "https://raw.githubusercontent.com/noa-wj/transit-watch/main/access.json"
     const val ADMIN_URL = "https://noa-wj.github.io/transit-watch/acces/"
-    const val EDIT_URL = "https://github.com/noa-wj/transit-watch/edit/main/access.json"
 
     /** Durée pendant laquelle l'app reste utilisable hors connexion après la dernière vérification. */
     private const val OFFLINE_GRACE_MS = 14L * 24 * 3600 * 1000
 
-    data class Tester(
-        val name: String,
-        val code: String,
-        val hash: String,
+    /** Une ligne de la liste chiffrée : aucun nom ni code en clair. */
+    data class Entry(
+        /** Empreinte du code d'accès. */
+        val id: String,
+        /** Empreinte lente (PBKDF2) du nom + code + mot de passe. */
+        val verifier: String,
         val active: Boolean,
         val admin: Boolean,
     )
 
-    /** Session enregistrée sur l'appareil (le mot de passe n'est pas gardé, seulement son hash). */
+    /** Session enregistrée sur l'appareil (le mot de passe n'est pas gardé, seulement son empreinte). */
     data class Session(val name: String, val code: String, val hash: String, val admin: Boolean) {
         fun toJson(): String = JSONObject()
             .put("name", name).put("code", code).put("hash", hash).put("admin", admin)
@@ -58,35 +60,32 @@ object Access {
         data object Offline : Result
     }
 
-    // ---------------------------------------------------------------- Outils
+    // ---------------------------------------------------------------- Empreintes (identiques à l'app de gestion web)
 
-    fun normalizeCode(code: String) = code.trim().uppercase().replace(" ", "")
+    private const val ITERATIONS = 100_000
 
-    private fun normalizeName(name: String) = TransitApi.normalize(name).replace(Regex("\\s+"), " ")
+    fun normalizeCode(code: String) = code.trim().uppercase().replace(Regex("\\s+"), "")
 
-    fun hash(code: String, password: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256")
-            .digest("${normalizeCode(code)}:${password.trim()}".toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
+    private fun normalizeName(name: String) = TransitApi.normalize(name).replace(Regex("\\s+"), " ").trim()
+
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+
+    /** Empreinte du code d'accès, utilisée pour retrouver la ligne. */
+    fun idFor(code: String): String = hex(
+        MessageDigest.getInstance("SHA-256").digest("tw-id:${normalizeCode(code)}".toByteArray(Charsets.UTF_8))
+    )
+
+    /** Empreinte lente liant le nom, le code et le mot de passe. */
+    fun verifierFor(name: String, code: String, password: String): String {
+        val salt = "tw-v:${normalizeCode(code)}:${normalizeName(name)}".toByteArray(Charsets.UTF_8)
+        val spec = PBEKeySpec(password.trim().toCharArray(), salt, ITERATIONS, 256)
+        val bytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        return hex(bytes)
     }
-
-    private val rnd = SecureRandom()
-
-    /** Génère un nouvel accès (pour l'écran administrateur). */
-    fun generate(name: String): Pair<Tester, String> {
-        val codeChars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        val pwChars = "abcdefghjkmnpqrstuvwxyz23456789"
-        val code = "TW-" + (1..5).map { codeChars[rnd.nextInt(codeChars.length)] }.joinToString("")
-        val pw = (1..8).map { pwChars[rnd.nextInt(pwChars.length)] }.joinToString("")
-        return Tester(name.trim(), code, hash(code, pw), active = true, admin = false) to pw
-    }
-
-    fun testerJson(t: Tester): String =
-        """{ "name": "${t.name.replace("\"", "")}", "code": "${t.code}", "hash": "${t.hash}", "active": ${t.active}, "admin": ${t.admin} }"""
 
     // ---------------------------------------------------------------- Liste distante
 
-    suspend fun fetchTesters(): List<Tester> = withContext(Dispatchers.IO) {
+    suspend fun fetchEntries(): List<Entry> = withContext(Dispatchers.IO) {
         // Paramètre anti-cache pour avoir la version la plus récente de la liste
         val c = URL("$ACCESS_URL?t=${System.currentTimeMillis() / 60000}").openConnection() as HttpURLConnection
         c.connectTimeout = 10_000
@@ -95,15 +94,14 @@ object Access {
         try {
             if (c.responseCode !in 200..299) throw java.io.IOException("HTTP ${c.responseCode}")
             val json = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-            val arr = json.getJSONArray("testers")
+            val arr = json.getJSONArray("entries")
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
-                Tester(
-                    name = o.getString("name"),
-                    code = normalizeCode(o.getString("code")),
-                    hash = o.getString("hash").lowercase(),
+                Entry(
+                    id = o.getString("id").lowercase(),
+                    verifier = o.getString("v").lowercase(),
                     active = o.optBoolean("active", true),
-                    admin = o.optBoolean("admin", false),
+                    admin = o.has("w") && !o.isNull("w"),
                 )
             }
         } finally {
@@ -118,34 +116,34 @@ object Access {
         if (name.isBlank() || code.isBlank() || password.isBlank()) {
             return Result.Denied("Remplis ton nom, ton code d'accès et ton mot de passe.")
         }
-        val testers = try {
-            fetchTesters()
+        val entries = try {
+            fetchEntries()
         } catch (e: Exception) {
             return Result.Offline
         }
         val c = normalizeCode(code)
-        val t = testers.firstOrNull { it.code == c }
+        val e = entries.firstOrNull { it.id == idFor(c) }
             ?: return Result.Denied("Code d'accès inconnu.")
-        if (normalizeName(t.name) != normalizeName(name)) {
-            return Result.Denied("Ce code n'est pas lié à ce nom. Utilise le nom donné par l'équipe.")
+        val v = withContext(Dispatchers.Default) { verifierFor(name, c, password) }
+        if (e.verifier != v) {
+            return Result.Denied("Nom ou mot de passe incorrect. Utilise le nom exact donné par l'équipe.")
         }
-        if (t.hash != hash(c, password)) return Result.Denied("Mot de passe incorrect.")
-        if (!t.active) return Result.Denied("Cet accès a été désactivé. Contacte l'équipe Transit Watch.")
-        return Result.Ok(Session(t.name, t.code, t.hash, t.admin))
+        if (!e.active) return Result.Denied("Cet accès a été désactivé. Contacte l'équipe Transit Watch.")
+        return Result.Ok(Session(name.trim(), c, v, e.admin))
     }
 
     /** Re-vérifie une session existante (accès désactivé entre-temps ?). */
     suspend fun check(session: Session): Result {
-        val testers = try {
-            fetchTesters()
+        val entries = try {
+            fetchEntries()
         } catch (e: Exception) {
             return Result.Offline
         }
-        val t = testers.firstOrNull { it.code == session.code }
+        val e = entries.firstOrNull { it.id == idFor(session.code) }
             ?: return Result.Denied("Ton accès n'existe plus. Contacte l'équipe Transit Watch.")
-        if (t.hash != session.hash) return Result.Denied("Ton mot de passe a changé. Reconnecte-toi.")
-        if (!t.active) return Result.Denied("Ton accès a été désactivé. Contacte l'équipe Transit Watch.")
-        return Result.Ok(Session(t.name, t.code, t.hash, t.admin))
+        if (e.verifier != session.hash) return Result.Denied("Ton mot de passe a changé. Reconnecte-toi.")
+        if (!e.active) return Result.Denied("Ton accès a été désactivé. Contacte l'équipe Transit Watch.")
+        return Result.Ok(session.copy(admin = e.admin))
     }
 
     // ---------------------------------------------------------------- Stockage local
