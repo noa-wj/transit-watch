@@ -232,14 +232,15 @@
 
 <div class="modal hidden" id="mToken"><div class="sheet">
   <h2>Connecter GitHub</h2>
+  <p style="background:rgba(255,200,61,.1);border:1px solid rgba(255,200,61,.35);border-radius:14px;padding:10px 12px;font-size:14px;margin:8px 0 12px">
+    Pour <b>activer un code</b>, couper ou rouvrir un accès, cet appareil doit être connecté à GitHub. C'est à faire <b>une seule fois par appareil</b>.</p>
   <p class="muted">L'app enregistre la liste des accès directement dans le dépôt GitHub. Il faut pour ça une clé personnelle, à créer une seule fois :</p>
   <ol class="steps">
-    <li>Ouvre <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com → nouvelle clé (fine-grained token)</a>, connecté au compte <b>noa-wj</b>.</li>
-    <li>Nom : <b>Transit Watch accès</b>. Expiration : au choix (par ex. 1 an).</li>
-    <li>Repository access : <b>Only select repositories</b> → <b>transit-watch</b>.</li>
-    <li>Permissions → Repository permissions → <b>Contents : Read and write</b>.</li>
-    <li><b>Generate token</b>, copie la clé (elle commence par <b>github_pat_</b>) et colle-la ici.</li>
+    <li>Ouvre <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">github.com → Fine-grained tokens</a>, connecté au compte <b>noa-wj</b>.</li>
+    <li>Clique sur la clé <b>Transit Watch acces</b> (déjà créée, limitée au dépôt transit-watch), puis <b>Regenerate token</b>.</li>
+    <li>Copie la clé affichée (elle commence par <b>github_pat_</b>) et colle-la ci-dessous.</li>
   </ol>
+  <p class="muted" style="font-size:12px">Si la clé n'existe plus : « Generate new token », dépôt <b>transit-watch</b> uniquement, permission <b>Contents : Read and write</b>.</p>
   <label class="f" for="tVal">Clé GitHub</label>
   <input class="in" id="tVal" type="password" placeholder="github_pat_…" autocomplete="off">
   <p class="muted" style="font-size:12px">La clé reste uniquement sur cet appareil. Elle ne donne accès qu'au dépôt transit-watch.</p>
@@ -540,8 +541,10 @@ $("#tGo").onclick = async () => {
     if (!r.ok) throw new Error("Clé refusée par GitHub (" + r.status + ").");
     const j = await r.json();
     if (j.permissions && j.permissions.push === false) throw new Error("La clé n'a pas le droit d'écrire : coche « Contents : Read and write ».");
-    store.set("tw_token", v); hide("#mToken"); toast("GitHub connecté ✅");
-    await load(); await decryptAll(); render();
+    store.set("tw_token", v); hide("#mToken");
+    await load();
+    toast("GitHub connecté ✅");
+    await decryptAll(); render();
   } catch(e){ $("#tErr").textContent = e.message; }
   finally { $("#tGo").disabled = false; }
 };
@@ -568,6 +571,7 @@ $("#lBtn").onclick = async () => {
     try { master = await open_(await kek(code, pass), e.w); }
     catch(err){ $("#lErr").textContent = "Impossible d'ouvrir la liste avec ce mot de passe."; return; }
     me = { id, name: name.trim() };
+    if (token()){ try { await load(); } catch(err){} }
     store.set("tw_last", JSON.stringify({ name: name.trim(), code }));   // pour pré-remplir (jamais le mot de passe)
     $("#lPass").value = "";
     await decryptAll();
