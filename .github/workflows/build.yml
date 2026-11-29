@@ -3,6 +3,11 @@ name: Build APK
 on:
   push:
     branches: [main]
+    # Pas de recompilation quand seule la liste des accès ou le site change
+    paths-ignore:
+      - access.json
+      - docs/**
+      - "*.md"
   workflow_dispatch:
 
 permissions:
