@@ -1,0 +1,75 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Le code peut être envoyé via l'interface web sous forme d'archive bundle.tar.gz :
+      # on la déballe et on la committe avant de compiler.
+      - name: Déballer l'archive envoyée
+        id: src
+        run: |
+          if [ -f bundle.tar.gz ]; then
+            tar xzf bundle.tar.gz
+            git rm -q bundle.tar.gz
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "Mise à jour du code de Transit Watch" || echo "rien à committer"
+            git push
+          fi
+          if [ -f settings.gradle.kts ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "Pas encore de code"; fi
+
+      - uses: actions/setup-java@v4
+        if: steps.src.outputs.ok == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        if: steps.src.outputs.ok == 'true'
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.src.outputs.ok == 'true'
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Compiler les apps téléphone et montre
+        if: steps.src.outputs.ok == 'true'
+        run: gradle --no-daemon :mobile:assembleRelease :wear:assembleRelease
+
+      - name: Renommer les APK
+        if: steps.src.outputs.ok == 'true'
+        run: |
+          mkdir -p out
+          cp mobile/build/outputs/apk/release/*.apk out/TransitWatch-telephone.apk
+          cp wear/build/outputs/apk/release/*.apk out/TransitWatch-montre.apk
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        if: steps.src.outputs.ok == 'true'
+        with:
+          name: TransitWatch-apk
+          path: out/*.apk
+
+      - name: Publier la release
+        if: steps.src.outputs.ok == 'true' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Transit Watch 1.0 (build ${{ github.run_number }})
+          make_latest: "true"
+          body: |
+            📱 **TransitWatch-telephone.apk** — à installer sur ton téléphone Android
+            ⌚ **TransitWatch-montre.apk** — à installer sur ta montre Wear OS
+          files: out/*.apk
