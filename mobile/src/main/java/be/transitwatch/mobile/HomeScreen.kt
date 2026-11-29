@@ -1,0 +1,239 @@
+package be.transitwatch.mobile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import be.transitwatch.core.Favorite
+import be.transitwatch.core.FavoritesStore
+import be.transitwatch.core.Format
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+@Composable
+fun HomeScreen(
+    store: FavoritesStore,
+    onOpen: (String) -> Unit,
+    onAdd: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    val favorites by remember { store.observe() }.collectAsState(initial = store.favorites)
+    val now by rememberNow()
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 110.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item { Header(onSettings) }
+            if (favorites.isEmpty()) {
+                item {
+                    EmptyHint(
+                        "Aucun trajet pour l'instant",
+                        "Ajoute ta gare, ton trajet domicile → travail ou ton arrêt de bus. " +
+                            "Ils apparaîtront ici et sur ta montre.",
+                    )
+                }
+            } else {
+                item { SectionLabel("Mes trajets", Modifier.padding(top = 4.dp)) }
+                items(favorites, key = { it.id }) { fav ->
+                    FavoriteCard(fav, now, onClick = { onOpen(fav.id) })
+                }
+            }
+        }
+
+        ExtendedFloatingActionButton(
+            onClick = onAdd,
+            containerColor = Tw.Accent,
+            contentColor = Color.White,
+            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+            text = { Text("Ajouter", fontWeight = FontWeight.Bold) },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(20.dp),
+        )
+    }
+}
+
+@Composable
+private fun Header(onSettings: () -> Unit) {
+    val date = remember {
+        LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRENCH))
+            .replaceFirstChar { it.uppercase() }
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(top = 12.dp, bottom = 6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Brush.linearGradient(listOf(Tw.Accent, Tw.Accent2))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(be.transitwatch.core.R.drawable.ic_train),
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Transit Watch", style = MaterialTheme.typography.headlineSmall)
+                Text(date, color = Tw.TextDim, fontSize = 13.sp)
+            }
+            IconButton(onClick = onSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = "Réglages", tint = Tw.TextDim)
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF1B2D6B), Color(0xFF2A1B5E))
+                    )
+                )
+                .padding(18.dp)
+        ) {
+            Column {
+                Text("Trains SNCB · Bus TEC, De Lijn, STIB", color = Tw.Text.copy(alpha = 0.8f), fontSize = 13.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Horaires en direct, retards et vibration sur ta montre avant le départ.",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteCard(fav: Favorite, now: Long, onClick: () -> Unit) {
+    val state by rememberDepartures(fav)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Tw.Surface)
+            .border(1.dp, Tw.Stroke, RoundedCornerShape(24.dp))
+            .clickable(onClick = onClick)
+            .padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Tw.SurfaceHigh),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(favIcon(fav.type)),
+                    contentDescription = null,
+                    tint = Tw.Accent,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(fav.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(fav.subtitle, color = Tw.TextDim, fontSize = 13.sp)
+            }
+            if (state.loading && state.deps.isEmpty()) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Tw.Accent)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        val next = state.deps.take(3)
+        when {
+            state.error != null && next.isEmpty() ->
+                Text(state.error ?: "", color = Tw.Red, fontSize = 13.sp)
+
+            !state.loading && next.isEmpty() ->
+                Text("Aucun départ prévu prochainement", color = Tw.TextDim, fontSize = 13.sp)
+
+            else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                next.forEach { dep ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LineBadge(dep)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            dep.destination,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 14.sp,
+                        )
+                        if (dep.delayMin > 0 || dep.cancelled) {
+                            Text(
+                                if (dep.cancelled) "Supprimé" else "+${dep.delayMin}'",
+                                color = if (dep.cancelled || dep.delayMin >= 5) Tw.Red else Tw.Orange,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            if (dep.cancelled) Format.hhmm(dep.scheduled) else Format.countdown(dep.expected, now),
+                            fontWeight = FontWeight.Black,
+                            fontSize = 15.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
