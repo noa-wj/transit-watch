@@ -76,14 +76,16 @@ private fun accessFieldColors() = OutlinedTextFieldDefaults.colors(
 
 // ------------------------------------------------------------------ Connexion
 
+/**
+ * Écran d'accès. Par défaut : la personne tape son nom, l'app affiche un code à donner
+ * à l'équipe, et se débloque toute seule quand l'équipe l'a validé.
+ * Les administrateurs peuvent aussi se connecter avec code + mot de passe.
+ */
 @Composable
 fun LoginScreen(initialMessage: String?, onLoggedIn: (Access.Session) -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf(Access.pending(context)) }
+    var withPassword by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf(initialMessage) }
 
     Column(
@@ -95,7 +97,7 @@ fun LoginScreen(initialMessage: String?, onLoggedIn: (Access.Session) -> Unit) {
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(40.dp))
+        Spacer(Modifier.height(32.dp))
         Box(
             Modifier
                 .size(84.dp)
@@ -112,89 +114,269 @@ fun LoginScreen(initialMessage: String?, onLoggedIn: (Access.Session) -> Unit) {
         }
         Spacer(Modifier.height(18.dp))
         Text("Transit Watch", style = MaterialTheme.typography.headlineLarge)
+        Spacer(Modifier.height(24.dp))
+
+        message?.let {
+            Text(it, color = Tw.Red, fontSize = 14.sp, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(16.dp))
+        }
+
+        val p = pending
+        when {
+            withPassword -> PasswordLogin(
+                onLoggedIn = onLoggedIn,
+                onBack = { withPassword = false },
+            )
+
+            p != null -> WaitingForApproval(
+                pending = p,
+                onApproved = onLoggedIn,
+                onCancel = {
+                    Access.cancelRequest(context)
+                    pending = null
+                },
+                onRefused = { reason ->
+                    Access.cancelRequest(context)
+                    pending = null
+                    message = reason
+                },
+            )
+
+            else -> RequestAccess(
+                onRequested = { name ->
+                    message = null
+                    pending = Access.startRequest(context, name)
+                },
+                onPassword = { withPassword = true },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RequestAccess(onRequested: (String) -> Unit, onPassword: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    Text(
+        "L'app est réservée aux testeurs. Tape ton nom : l'app va t'afficher un code à donner " +
+            "à l'équipe Transit Watch, qui ouvrira ton accès.",
+        color = Tw.TextDim,
+        fontSize = 14.sp,
+        textAlign = TextAlign.Center,
+    )
+    Spacer(Modifier.height(22.dp))
+    OutlinedTextField(
+        value = name,
+        onValueChange = { name = it },
+        label = { Text("Nom et prénom") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+        shape = RoundedCornerShape(16.dp),
+        colors = accessFieldColors(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(18.dp))
+    Button(
+        onClick = { onRequested(name) },
+        enabled = name.trim().length >= 2,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Tw.Accent),
+    ) { Text("Demander l'accès", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+    Spacer(Modifier.height(10.dp))
+    androidx.compose.material3.TextButton(onClick = onPassword) {
+        Text("J'ai un code d'accès et un mot de passe", color = Tw.TextDim)
+    }
+}
+
+@Composable
+private fun WaitingForApproval(
+    pending: Access.Pending,
+    onApproved: (Access.Session) -> Unit,
+    onCancel: () -> Unit,
+    onRefused: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("En attente de validation…") }
+    var checking by remember { mutableStateOf(false) }
+
+    suspend fun poll() {
+        checking = true
+        when (val r = Access.pollActivation(context)) {
+            is Access.Result.Ok -> onApproved(r.session)
+            is Access.Result.Denied -> onRefused(r.reason)
+            Access.Result.Offline -> status = "Pas de connexion internet, nouvel essai bientôt…"
+            Access.Result.Waiting -> status = "En attente de validation…"
+        }
+        checking = false
+    }
+
+    // Vérifie automatiquement toutes les 30 secondes
+    LaunchedEffect(pending.code) {
+        while (true) {
+            poll()
+            kotlinx.coroutines.delay(30_000)
+        }
+    }
+
+    Text("Bonjour ${pending.name} 👋", style = MaterialTheme.typography.titleMedium)
+    Spacer(Modifier.height(8.dp))
+    Text(
+        "Donne ce code à l'équipe Transit Watch. Dès qu'il est validé, l'app s'ouvre toute seule.",
+        color = Tw.TextDim,
+        fontSize = 14.sp,
+        textAlign = TextAlign.Center,
+    )
+    Spacer(Modifier.height(20.dp))
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Tw.Surface)
+            .border(1.5.dp, Tw.Accent, RoundedCornerShape(24.dp))
+            .padding(vertical = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("TON CODE", color = Tw.TextDim, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Accès testeurs. Entre le nom, le code d'accès et le mot de passe reçus de l'équipe.",
-            color = Tw.TextDim,
-            fontSize = 14.sp,
-            textAlign = TextAlign.Center,
+            pending.pretty,
+            fontSize = 40.sp,
+            fontWeight = FontWeight.Black,
+            fontFamily = FontFamily.Monospace,
+            letterSpacing = 2.sp,
+            color = Tw.Text,
         )
-        Spacer(Modifier.height(28.dp))
-
-        OutlinedTextField(
-            value = name,
-            onValueChange = { name = it },
-            label = { Text("Nom et prénom") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-            shape = RoundedCornerShape(16.dp),
-            colors = accessFieldColors(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = code,
-            onValueChange = { code = it.uppercase() },
-            label = { Text("Code d'accès (ex. TW-AB12C)") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-            shape = RoundedCornerShape(16.dp),
-            colors = accessFieldColors(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it },
-            label = { Text("Mot de passe") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            shape = RoundedCornerShape(16.dp),
-            colors = accessFieldColors(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        message?.let {
-            Spacer(Modifier.height(12.dp))
-            Text(it, color = Tw.Red, fontSize = 14.sp, textAlign = TextAlign.Center)
+    }
+    Spacer(Modifier.height(16.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (checking) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Tw.Accent)
+            Spacer(Modifier.width(8.dp))
         }
-        Spacer(Modifier.height(20.dp))
-        Button(
-            onClick = {
-                loading = true
-                message = null
-                scope.launch {
-                    when (val r = Access.login(name, code, password)) {
-                        is Access.Result.Ok -> {
-                            Access.save(context, r.session)
-                            onLoggedIn(r.session)
-                        }
-                        is Access.Result.Denied -> message = r.reason
-                        Access.Result.Offline -> message = "Pas de connexion internet. Réessaie dans un instant."
-                    }
-                    loading = false
-                }
-            },
-            enabled = !loading,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
-            shape = RoundedCornerShape(18.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Tw.Accent),
-        ) {
-            if (loading) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
-            } else {
-                Text("Se connecter", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text(status, color = Tw.TextDim, fontSize = 14.sp)
+    }
+    Spacer(Modifier.height(18.dp))
+    Button(
+        onClick = {
+            val text = "Transit Watch — demande d'accès\nNom : ${pending.name}\nCode : ${pending.pretty}"
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+            try {
+                context.startActivity(Intent.createChooser(send, "Envoyer mon code").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                Toast.makeText(context, "Impossible de partager", Toast.LENGTH_SHORT).show()
             }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Tw.Accent),
+    ) { Text("Envoyer mon code à l'équipe", fontWeight = FontWeight.Bold) }
+    Spacer(Modifier.height(10.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(onClick = { scope.launch { poll() } }, enabled = !checking) { Text("Vérifier maintenant") }
+        OutlinedButton(onClick = onCancel) { Text("Annuler la demande") }
+    }
+    Spacer(Modifier.height(14.dp))
+    Text(
+        "La validation peut prendre 1 à 2 minutes pour arriver sur ton téléphone.",
+        color = Tw.TextDim,
+        fontSize = 12.sp,
+        textAlign = TextAlign.Center,
+    )
+}
+
+@Composable
+private fun PasswordLogin(onLoggedIn: (Access.Session) -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    Text(
+        "Connexion avec le nom, le code d'accès et le mot de passe reçus de l'équipe.",
+        color = Tw.TextDim,
+        fontSize = 14.sp,
+        textAlign = TextAlign.Center,
+    )
+    Spacer(Modifier.height(20.dp))
+    OutlinedTextField(
+        value = name,
+        onValueChange = { name = it },
+        label = { Text("Nom et prénom") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+        shape = RoundedCornerShape(16.dp),
+        colors = accessFieldColors(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(10.dp))
+    OutlinedTextField(
+        value = code,
+        onValueChange = { code = it.uppercase() },
+        label = { Text("Code d'accès (ex. TW-AB12C)") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+        shape = RoundedCornerShape(16.dp),
+        colors = accessFieldColors(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(10.dp))
+    OutlinedTextField(
+        value = password,
+        onValueChange = { password = it },
+        label = { Text("Mot de passe") },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        shape = RoundedCornerShape(16.dp),
+        colors = accessFieldColors(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    message?.let {
+        Spacer(Modifier.height(12.dp))
+        Text(it, color = Tw.Red, fontSize = 14.sp, textAlign = TextAlign.Center)
+    }
+    Spacer(Modifier.height(20.dp))
+    Button(
+        onClick = {
+            loading = true
+            message = null
+            scope.launch {
+                when (val r = Access.login(name, code, password)) {
+                    is Access.Result.Ok -> {
+                        Access.save(context, r.session)
+                        onLoggedIn(r.session)
+                    }
+                    is Access.Result.Denied -> message = r.reason
+                    Access.Result.Offline, Access.Result.Waiting ->
+                        message = "Pas de connexion internet. Réessaie dans un instant."
+                }
+                loading = false
+            }
+        },
+        enabled = !loading,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Tw.Accent),
+    ) {
+        if (loading) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+        } else {
+            Text("Se connecter", fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
-        Spacer(Modifier.height(16.dp))
-        Text(
-            "Pas encore d'accès ? Demande-le à l'équipe Transit Watch.",
-            color = Tw.TextDim,
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center,
-        )
+    }
+    Spacer(Modifier.height(10.dp))
+    androidx.compose.material3.TextButton(onClick = onBack) {
+        Text("← Demander l'accès avec un code", color = Tw.TextDim)
     }
 }
 

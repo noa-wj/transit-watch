@@ -81,7 +81,11 @@
   .switch input:checked + i{background:var(--green);border-color:var(--green)}
   .switch input:checked + i:after{left:25px}
 
-  .fab{position:fixed;right:20px;bottom:max(20px,env(safe-area-inset-bottom));box-shadow:0 10px 30px rgba(61,139,255,.35)}
+  .fabbar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;justify-content:center;
+    padding:14px 18px max(14px,env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 35%)}
+  .fabbar .btn{flex:1;max-width:260px}
+  .fabbar #btnAct{box-shadow:0 10px 30px rgba(61,139,255,.35)}
+  input.big{font:800 28px ui-monospace,Menlo,Consolas,monospace;letter-spacing:4px;text-align:center}
 
   .banner{display:flex;gap:12px;align-items:center;background:rgba(255,200,61,.1);border:1px solid rgba(255,200,61,.35);
     border-radius:18px;padding:12px 14px;margin-bottom:12px}
@@ -169,7 +173,10 @@
     à la prochaine ouverture sur le téléphone et la montre.
   </p>
 
-  <button class="btn fab" id="btnNew">＋ Nouvel accès</button>
+  <div class="fabbar">
+    <button class="btn ghost" id="btnNew">＋ Identifiants</button>
+    <button class="btn" id="btnAct">📱 Activer un code</button>
+  </div>
 </div>
 
 <!-- =============================== FENÊTRES =============================== -->
@@ -184,6 +191,20 @@
   <div class="err" id="nErr"></div>
   <div class="btns">
     <button class="btn" id="nGo">Créer l'accès</button>
+    <button class="btn ghost" data-close>Annuler</button>
+  </div>
+</div></div>
+
+<div class="modal hidden" id="mAct"><div class="sheet">
+  <h2>Activer un code 📱</h2>
+  <p class="muted">La personne a installé l'app et tapé son nom : son écran affiche un code à 8 chiffres. Tape ici son nom et ce code, son app se débloquera toute seule (1 à 2 minutes).</p>
+  <label class="f" for="aName">Nom et prénom</label>
+  <input class="in" id="aName" autocomplete="off">
+  <label class="f" for="aCode">Code affiché sur son téléphone</label>
+  <input class="in big" id="aCode" inputmode="numeric" autocomplete="off" placeholder="0000 0000" maxlength="9">
+  <div class="err" id="aErr"></div>
+  <div class="btns">
+    <button class="btn" id="aGo">Ouvrir son accès</button>
     <button class="btn ghost" data-close>Annuler</button>
   </div>
 </div></div>
@@ -375,7 +396,7 @@ function render(){
   const shown = list.map((p, i) => [p, i]).filter(([p]) => !q || normName(p.name + " " + p.code).includes(q));
   $("#empty").textContent = list.length === 0 ? "Aucun accès pour l'instant." : shown.length === 0 ? "Aucun résultat." : "";
   $("#list").innerHTML = shown.map(([p, i]) => {
-    const on = p.entry.active !== false, admin = !!p.entry.w;
+    const on = p.entry.active !== false, admin = !!p.entry.w, device = !p.entry.v;
     const initials = p.name.split(/\s+/).map(w => w[0] || "").join("").slice(0, 2).toUpperCase();
     const isMe = me && p.entry.id === me.id;
     return `<div class="row ${on ? "" : "off"}">
@@ -383,7 +404,7 @@ function render(){
         <div class="avatar">${esc(initials)}</div>
         <div class="who">
           <div class="name">${esc(p.name)}${isMe ? ' <span class="muted" style="font-size:12px">(toi)</span>' : ""}</div>
-          <div class="code">${esc(p.code)}</div>
+          <div class="code">${esc(device ? p.code + " · activé par code" : p.code)}</div>
         </div>
         ${admin ? '<span class="badge b-admin">Admin</span>' : ""}
         <span class="badge ${on ? "b-on" : "b-off"}">${on ? "Actif" : "Coupé"}</span>
@@ -392,8 +413,8 @@ function render(){
         </label>
       </div>
       <div class="actions">
-        <button class="btn ghost small" data-reset="${i}">🔁 Nouveau mot de passe</button>
-        <button class="btn ghost small" data-admin="${i}" ${isMe ? "disabled" : ""}>${admin ? "Retirer admin" : "Rendre admin"}</button>
+        ${device ? "" : `<button class="btn ghost small" data-reset="${i}">🔁 Nouveau mot de passe</button>
+        <button class="btn ghost small" data-admin="${i}" ${isMe ? "disabled" : ""}>${admin ? "Retirer admin" : "Rendre admin"}</button>`}
         <button class="btn ghost small" data-del="${i}" ${isMe ? "disabled" : ""} style="color:var(--red)">Supprimer</button>
       </div>
     </div>`;
@@ -455,6 +476,34 @@ function showCreds(name, code, pw, title){
   $("#cShare").onclick = () => navigator.share({ title: "Accès Transit Watch", text: msg }).catch(() => {});
   show("#mCreds");
 }
+
+// ------------------------------------------------------------ activation par code affiché
+const actId = async code => hex(await pbkdf2(code.replace(/\D/g, ""), "tw-act:transit-watch"));
+$("#btnAct").onclick = () => {
+  if (!token()){ openToken(); return; }
+  $("#aName").value = ""; $("#aCode").value = ""; $("#aErr").textContent = "";
+  show("#mAct"); setTimeout(() => $("#aName").focus(), 50);
+};
+$("#aCode").addEventListener("input", e => {
+  const d = e.target.value.replace(/\D/g, "").slice(0, 8);
+  e.target.value = d.length > 4 ? d.slice(0, 4) + " " + d.slice(4) : d;
+});
+$("#aGo").onclick = async () => {
+  const name = $("#aName").value.trim().replace(/\s+/g, " ");
+  const digits = $("#aCode").value.replace(/\D/g, "");
+  if (name.length < 2){ $("#aErr").textContent = "Entre le nom et prénom."; return; }
+  if (digits.length !== 8){ $("#aErr").textContent = "Le code doit contenir 8 chiffres."; return; }
+  $("#aGo").disabled = true; $("#aGo").textContent = "Activation…"; $("#aErr").textContent = "";
+  try {
+    const id = await actId(digits);
+    if (doc.entries.some(x => x.id === id)){ $("#aErr").textContent = "Ce code est déjà activé."; return; }
+    const pretty = digits.slice(0, 4) + " " + digits.slice(4);
+    const ok = await change(async () => {
+      doc.entries.push({ id, active: true, n: await seal(master, enc.encode(JSON.stringify({ name, code: "📱 " + pretty }))) });
+    }, "Activation d'un appareil", `Accès ouvert pour ${name} ✅ Son app se débloque d'ici 1 à 2 minutes.`);
+    if (ok) hide("#mAct");
+  } finally { $("#aGo").disabled = false; $("#aGo").textContent = "Ouvrir son accès"; }
+};
 
 // ------------------------------------------------------------ nouvel accès
 $("#btnNew").onclick = () => {

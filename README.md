@@ -36,8 +36,10 @@ Deux apps qui travaillent ensemble :
 
 Tant que l'app n'est pas sur les stores, elle est réservée aux personnes autorisées (même principe que Repère) :
 
-- chaque testeur reçoit de l'équipe un **code d'accès** + un **mot de passe**, liés à **son nom** ;
-- il se connecte au premier lancement sur le téléphone ; la montre suit automatiquement le téléphone ;
+- la personne installe l'app et tape **son nom** : l'app lui affiche un **code à 8 chiffres** ;
+- elle donne ce code à l'équipe, qui le tape dans l'app de gestion : son app se **débloque toute seule** (1 à 2 minutes) ;
+- les administrateurs peuvent aussi se connecter avec un code d'accès + un mot de passe ;
+- la montre suit automatiquement le téléphone ;
 - la liste des accès (`access.json`) est **chiffrée** : elle ne contient aucun nom, code ou mot de passe lisible, seulement des empreintes. Seuls les administrateurs peuvent l'afficher ;
 - elle se gère avec l'**[app de gestion des accès](https://noa-wj.github.io/transit-watch/acces/)** (ajouter, couper, rouvrir, nouveau mot de passe, administrateurs).
 

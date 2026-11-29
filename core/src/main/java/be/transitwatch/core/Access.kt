@@ -21,6 +21,7 @@ import javax.crypto.spec.PBEKeySpec
 object Access {
 
     const val ACCESS_URL = "https://raw.githubusercontent.com/noa-wj/transit-watch/main/access.json"
+    const val API_URL = "https://api.github.com/repos/noa-wj/transit-watch/contents/access.json?ref=main"
     const val ADMIN_URL = "https://noa-wj.github.io/transit-watch/acces/"
 
     /** Durée pendant laquelle l'app reste utilisable hors connexion après la dernière vérification. */
@@ -58,6 +59,8 @@ object Access {
         data class Denied(val reason: String) : Result
         /** Pas de réseau : on ne peut pas trancher. */
         data object Offline : Result
+        /** Demande d'activation pas encore validée par l'équipe. */
+        data object Waiting : Result
     }
 
     // ---------------------------------------------------------------- Empreintes (identiques à l'app de gestion web)
@@ -85,28 +88,51 @@ object Access {
 
     // ---------------------------------------------------------------- Liste distante
 
-    suspend fun fetchEntries(): List<Entry> = withContext(Dispatchers.IO) {
-        // Paramètre anti-cache pour avoir la version la plus récente de la liste
-        val c = URL("$ACCESS_URL?t=${System.currentTimeMillis() / 60000}").openConnection() as HttpURLConnection
+    /**
+     * Lit la liste. fresh = true passe par l'API GitHub (toujours à jour, utilisé pendant
+     * l'attente d'une activation) ; sinon la copie publique (jusqu'à ~5 min de retard).
+     */
+    suspend fun fetchEntries(fresh: Boolean = false): List<Entry> = withContext(Dispatchers.IO) {
+        var text: String? = null
+        if (fresh) {
+            text = try {
+                fetchViaApi()
+            } catch (e: Exception) {
+                null
+            }
+        }
+        if (text == null) text = fetchText("$ACCESS_URL?t=${System.currentTimeMillis() / 60000}")
+        val json = JSONObject(text)
+        val arr = json.getJSONArray("entries")
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Entry(
+                id = o.getString("id").lowercase(),
+                verifier = o.optString("v", "").lowercase(),
+                active = o.optBoolean("active", true),
+                admin = o.has("w") && !o.isNull("w"),
+            )
+        }
+    }
+
+    private fun fetchText(url: String, accept: String? = null): String {
+        val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000
         c.readTimeout = 10_000
         c.setRequestProperty("Cache-Control", "no-cache")
+        accept?.let { c.setRequestProperty("Accept", it) }
         try {
             if (c.responseCode !in 200..299) throw java.io.IOException("HTTP ${c.responseCode}")
-            val json = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-            val arr = json.getJSONArray("entries")
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                Entry(
-                    id = o.getString("id").lowercase(),
-                    verifier = o.getString("v").lowercase(),
-                    active = o.optBoolean("active", true),
-                    admin = o.has("w") && !o.isNull("w"),
-                )
-            }
+            return c.inputStream.bufferedReader().use { it.readText() }
         } finally {
             c.disconnect()
         }
+    }
+
+    private fun fetchViaApi(): String {
+        val json = JSONObject(fetchText(API_URL, "application/vnd.github+json"))
+        val bytes = java.util.Base64.getMimeDecoder().decode(json.getString("content"))
+        return String(bytes, Charsets.UTF_8)
     }
 
     // ---------------------------------------------------------------- Vérifications
@@ -139,11 +165,78 @@ object Access {
         } catch (e: Exception) {
             return Result.Offline
         }
+        if (session.code.isEmpty()) {
+            // Session ouverte par code d'activation : l'empreinte de l'appareil sert d'identifiant
+            val a = entries.firstOrNull { it.id == session.hash }
+                ?: return Result.Denied("Ton accès n'existe plus. Contacte l'équipe Transit Watch.")
+            if (!a.active) return Result.Denied("Ton accès a été désactivé. Contacte l'équipe Transit Watch.")
+            return Result.Ok(session)
+        }
         val e = entries.firstOrNull { it.id == idFor(session.code) }
             ?: return Result.Denied("Ton accès n'existe plus. Contacte l'équipe Transit Watch.")
         if (e.verifier != session.hash) return Result.Denied("Ton mot de passe a changé. Reconnecte-toi.")
         if (!e.active) return Result.Denied("Ton accès a été désactivé. Contacte l'équipe Transit Watch.")
         return Result.Ok(session.copy(admin = e.admin))
+    }
+
+    // ---------------------------------------------------------------- Activation par code affiché
+
+    private const val ACT_SALT = "tw-act:transit-watch"
+
+    /** Demande en cours sur cet appareil : nom tapé + code à 8 chiffres à donner à l'équipe. */
+    data class Pending(val name: String, val code: String) {
+        /** "4827 1593" */
+        val pretty: String get() = code.chunked(4).joinToString(" ")
+    }
+
+    /** Empreinte lente du code d'activation (identique à l'app de gestion web). */
+    fun activationId(code: String): String {
+        val digits = code.filter { it.isDigit() }
+        val spec = PBEKeySpec(digits.toCharArray(), ACT_SALT.toByteArray(Charsets.UTF_8), ITERATIONS, 256)
+        return hex(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded)
+    }
+
+    fun pending(context: Context): Pending? {
+        val p = prefs(context)
+        val name = p.getString("pendingName", null) ?: return null
+        val code = p.getString("pendingCode", null) ?: return null
+        return Pending(name, code)
+    }
+
+    /** Crée une demande : un code aléatoire de 8 chiffres, propre à cet appareil. */
+    fun startRequest(context: Context, name: String): Pending {
+        val rnd = java.security.SecureRandom()
+        val code = (1..8).map { rnd.nextInt(10) }.joinToString("")
+        prefs(context).edit()
+            .putString("pendingName", name.trim())
+            .putString("pendingCode", code)
+            .remove("pendingId")
+            .apply()
+        return Pending(name.trim(), code)
+    }
+
+    fun cancelRequest(context: Context) {
+        prefs(context).edit().remove("pendingName").remove("pendingCode").remove("pendingId").apply()
+    }
+
+    /** Regarde si l'équipe a validé la demande. Ok = accès ouvert (session enregistrée). */
+    suspend fun pollActivation(context: Context): Result {
+        val p = pending(context) ?: return Result.Denied("Aucune demande en cours.")
+        val prefs = prefs(context)
+        val id = prefs.getString("pendingId", null) ?: withContext(Dispatchers.Default) {
+            activationId(p.code)
+        }.also { prefs.edit().putString("pendingId", it).apply() }
+        val entries = try {
+            fetchEntries(fresh = true)
+        } catch (e: Exception) {
+            return Result.Offline
+        }
+        val e = entries.firstOrNull { it.id == id } ?: return Result.Waiting
+        if (!e.active) return Result.Denied("Ton accès a été désactivé. Contacte l'équipe Transit Watch.")
+        val session = Session(p.name, "", id, false)
+        save(context, session)
+        cancelRequest(context)
+        return Result.Ok(session)
     }
 
     // ---------------------------------------------------------------- Stockage local
@@ -185,7 +278,7 @@ object Access {
                 clear(context)
                 r.reason
             }
-            Result.Offline -> if (withinGrace(context)) null else {
+            Result.Offline, Result.Waiting -> if (withinGrace(context)) null else {
                 "Connexion nécessaire pour vérifier ton accès."
             }
         }
