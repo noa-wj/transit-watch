@@ -20,6 +20,7 @@ import java.security.SecureRandom
 object Access {
 
     const val ACCESS_URL = "https://raw.githubusercontent.com/noa-wj/transit-watch/main/access.json"
+    const val ADMIN_URL = "https://noa-wj.github.io/transit-watch/acces/"
     const val EDIT_URL = "https://github.com/noa-wj/transit-watch/edit/main/access.json"
 
     /** Durée pendant laquelle l'app reste utilisable hors connexion après la dernière vérification. */

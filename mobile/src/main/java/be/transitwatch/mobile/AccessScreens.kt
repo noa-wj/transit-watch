@@ -255,6 +255,26 @@ fun AdminScreen(onBack: () -> Unit) {
             }
         }
 
+        // --- App web de gestion (la plus simple)
+        item {
+            AdminCard {
+                Text("🔑  App de gestion des accès", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Le plus simple : ajoute, coupe, rouvre un accès ou change un mot de passe en un geste, " +
+                        "sans toucher au fichier. Tout est enregistré directement.",
+                    color = Tw.TextDim,
+                    fontSize = 13.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = { openUrl(context, Access.ADMIN_URL) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Tw.Accent),
+                    shape = RoundedCornerShape(14.dp),
+                ) { Text("Ouvrir la gestion des accès", fontWeight = FontWeight.Bold) }
+            }
+        }
+
         // --- Créer un accès
         item {
             AdminCard {

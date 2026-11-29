@@ -1,0 +1,14 @@
+{
+  "name": "Transit Watch — Accès",
+  "short_name": "TW Accès",
+  "description": "Gérer les accès testeurs de Transit Watch",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0B1020",
+  "theme_color": "#0B1020",
+  "lang": "fr",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
