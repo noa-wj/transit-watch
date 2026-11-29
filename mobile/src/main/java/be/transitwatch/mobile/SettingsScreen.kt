@@ -42,12 +42,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import be.transitwatch.core.Access
 import be.transitwatch.core.AlertScheduler
 import be.transitwatch.core.FavoritesStore
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(store: FavoritesStore, onBack: () -> Unit, onChanged: () -> Unit) {
+fun SettingsScreen(
+    store: FavoritesStore,
+    session: Access.Session?,
+    onBack: () -> Unit,
+    onChanged: () -> Unit,
+    onAdmin: () -> Unit,
+    onLogout: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var minutes by remember { mutableFloatStateOf(store.alertMinutes.toFloat()) }
@@ -76,6 +84,29 @@ fun SettingsScreen(store: FavoritesStore, onBack: () -> Unit, onChanged: () -> U
         }
 
         Column(Modifier.padding(18.dp)) {
+            Card {
+                Text("👤  Mon accès", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Connecté : ${session?.name.orEmpty()} (${session?.code.orEmpty()})" +
+                        if (session?.admin == true) " · administrateur" else "",
+                    color = Tw.TextDim,
+                    fontSize = 14.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                    if (session?.admin == true) {
+                        Button(
+                            onClick = onAdmin,
+                            colors = ButtonDefaults.buttonColors(containerColor = Tw.Accent2),
+                            shape = RoundedCornerShape(14.dp),
+                        ) { Text("Gérer les accès", fontWeight = FontWeight.Bold) }
+                    }
+                    OutlinedButton(onClick = onLogout) { Text("Se déconnecter") }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+
             Card {
                 Text("📳  Vibration avant le départ", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))

@@ -32,6 +32,15 @@ Deux apps qui travaillent ensemble :
 
 > Les deux APK sont signés avec la même clé (`keystore/`) : c'est indispensable pour que le téléphone et la montre se parlent.
 
+## Accès testeurs
+
+Tant que l'app n'est pas sur les stores, elle est réservée aux personnes autorisées (même principe que Repère) :
+
+- chaque testeur reçoit de l'équipe un **code d'accès** + un **mot de passe**, liés à **son nom** ;
+- il se connecte au premier lancement sur le téléphone ; la montre suit automatiquement le téléphone ;
+- la liste des accès est le fichier [`access.json`](access.json) : `"active": false` coupe un accès (l'app se bloque à la prochaine ouverture), `"active": true` le rouvre ;
+- l'administrateur crée les nouveaux accès depuis l'app (**Réglages → Gérer les accès**). Les mots de passe ne sont jamais stockés en clair.
+
 ## Utilisation
 
 - **Gare** : tous les trains au départ (ex. *Charleroi-Central*)

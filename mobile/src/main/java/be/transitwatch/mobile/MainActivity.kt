@@ -23,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import be.transitwatch.core.Access
 import be.transitwatch.core.FavoritesStore
 import kotlinx.coroutines.launch
 
@@ -31,6 +32,7 @@ sealed interface Screen {
     data class Detail(val favId: String) : Screen
     data object Add : Screen
     data object Settings : Screen
+    data object Admin : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -58,9 +60,31 @@ private fun App() {
     val store = remember { FavoritesStore(context) }
     val scope = rememberCoroutineScope()
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+    var session by remember { mutableStateOf(Access.saved(context)) }
+    var accessMessage by remember { mutableStateOf<String?>(null) }
 
-    // À chaque ouverture, on renvoie la config à la montre (au cas où elle aurait été réinstallée).
-    LaunchedEffect(Unit) { WatchSync.push(context) }
+    // À chaque ouverture : on vérifie que l'accès est toujours actif, puis on synchronise la montre.
+    LaunchedEffect(Unit) {
+        val problem = Access.revalidate(context)
+        if (problem != null) {
+            // Accès désactivé, supprimé, ou impossible à vérifier depuis trop longtemps
+            accessMessage = if (session != null) problem else null
+            session = null
+        } else {
+            session = Access.saved(context)
+        }
+        WatchSync.push(context)
+    }
+
+    if (session == null) {
+        LoginScreen(initialMessage = accessMessage) { s ->
+            session = s
+            accessMessage = null
+            screen = Screen.Home
+            scope.launch { WatchSync.push(context) }
+        }
+        return
+    }
 
     fun changed() {
         scope.launch { WatchSync.push(context) }
@@ -107,9 +131,19 @@ private fun App() {
 
                 Screen.Settings -> SettingsScreen(
                     store = store,
+                    session = session,
                     onBack = { screen = Screen.Home },
                     onChanged = { changed() },
+                    onAdmin = { screen = Screen.Admin },
+                    onLogout = {
+                        Access.clear(context)
+                        session = null
+                        screen = Screen.Home
+                        changed()
+                    },
                 )
+
+                Screen.Admin -> AdminScreen(onBack = { screen = Screen.Settings })
             }
         }
     }

@@ -13,6 +13,7 @@ object SyncPaths {
     const val KEY_FAVORITES = "favorites"
     const val KEY_ALERT_MINUTES = "alertMinutes"
     const val KEY_TIMESTAMP = "ts"
+    const val KEY_ACCESS = "access"
 }
 
 /** Stockage local des favoris et réglages (identique sur le téléphone et la montre). */

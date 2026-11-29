@@ -1,6 +1,7 @@
 package be.transitwatch.mobile
 
 import android.content.Context
+import be.transitwatch.core.Access
 import be.transitwatch.core.FavoritesStore
 import be.transitwatch.core.SyncPaths
 import com.google.android.gms.wearable.PutDataMapRequest
@@ -15,6 +16,7 @@ object WatchSync {
         val req = PutDataMapRequest.create(SyncPaths.CONFIG).apply {
             dataMap.putString(SyncPaths.KEY_FAVORITES, store.favoritesJson)
             dataMap.putInt(SyncPaths.KEY_ALERT_MINUTES, store.alertMinutes)
+            dataMap.putString(SyncPaths.KEY_ACCESS, Access.saved(context)?.toJson() ?: "")
             dataMap.putLong(SyncPaths.KEY_TIMESTAMP, System.currentTimeMillis())
         }.asPutDataRequest().setUrgent()
         Wearable.getDataClient(context).putDataItem(req).await()

@@ -65,6 +65,7 @@ import androidx.wear.compose.material.VignettePosition
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import be.transitwatch.core.Access
 import be.transitwatch.core.AlertResult
 import be.transitwatch.core.AlertScheduler
 import be.transitwatch.core.Departure
@@ -75,6 +76,7 @@ import be.transitwatch.core.Format
 import be.transitwatch.core.Mode
 import be.transitwatch.core.TransitApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // ------------------------------------------------------------------ Couleurs
 
@@ -127,9 +129,32 @@ fun WearApp() {
     val store = remember { FavoritesStore(context) }
     val nav = rememberSwipeDismissableNavController()
 
+    val accessVersion by AccessEvents.version.collectAsState()
+    var allowed by remember { mutableStateOf(Access.saved(context) != null) }
+    var accessMessage by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(Unit) { ConfigSync.pull(context) }
 
+    // Vérifie l'accès au démarrage et à chaque changement envoyé par le téléphone
+    LaunchedEffect(accessVersion) {
+        if (Access.saved(context) == null) {
+            allowed = false
+            accessMessage = null
+        } else {
+            val problem = Access.revalidate(context)
+            allowed = problem == null
+            accessMessage = problem
+        }
+    }
+
     MaterialTheme(colors = wearColors) {
+        if (!allowed) {
+            LockedScreen(accessMessage) {
+                ConfigSync.pull(context)
+                AccessEvents.changed()
+            }
+            return@MaterialTheme
+        }
         SwipeDismissableNavHost(navController = nav, startDestination = "home") {
             composable("home") {
                 HomeScreen(store) { index -> nav.navigate("deps/$index") }
@@ -139,6 +164,44 @@ fun WearApp() {
                 val fav = store.favorites.getOrNull(index)
                 if (fav != null) DeparturesScreen(store, fav)
             }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Accès
+
+@Composable
+private fun LockedScreen(message: String?, onRetry: suspend () -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    Scaffold(timeText = { TimeText() }) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text("🔒", fontSize = 24.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                message ?: "Connecte-toi dans l'app Transit Watch de ton téléphone.",
+                textAlign = TextAlign.Center,
+                fontSize = 12.sp,
+                color = W.TextDim,
+            )
+            Spacer(Modifier.height(8.dp))
+            Chip(
+                onClick = {
+                    busy = true
+                    scope.launch {
+                        onRetry()
+                        busy = false
+                    }
+                },
+                label = { Text(if (busy) "Vérification…" else "Réessayer") },
+                colors = ChipDefaults.primaryChipColors(),
+            )
         }
     }
 }

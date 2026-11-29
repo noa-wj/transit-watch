@@ -1,6 +1,7 @@
 package be.transitwatch.wear
 
 import android.content.Context
+import be.transitwatch.core.Access
 import be.transitwatch.core.FavoritesStore
 import be.transitwatch.core.SyncPaths
 import com.google.android.gms.wearable.DataEvent
@@ -17,8 +18,21 @@ private fun applyItem(context: Context, item: DataItem) {
     val map = DataMapItem.fromDataItem(item).dataMap
     val store = FavoritesStore(context)
     map.getString(SyncPaths.KEY_FAVORITES)?.let { store.favoritesJson = it }
+    if (map.containsKey(SyncPaths.KEY_ACCESS)) {
+        val session = Access.Session.fromJson(map.getString(SyncPaths.KEY_ACCESS))
+        if (session != null) Access.save(context, session) else Access.clear(context)
+        AccessEvents.changed()
+    }
     if (map.containsKey(SyncPaths.KEY_ALERT_MINUTES)) {
         store.alertMinutes = map.getInt(SyncPaths.KEY_ALERT_MINUTES)
+    }
+}
+
+/** Prévient l'écran quand l'accès change (connexion / déconnexion sur le téléphone). */
+object AccessEvents {
+    val version = kotlinx.coroutines.flow.MutableStateFlow(0)
+    fun changed() {
+        version.value = version.value + 1
     }
 }
 
