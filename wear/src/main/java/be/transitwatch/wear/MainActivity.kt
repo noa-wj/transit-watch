@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -351,7 +352,10 @@ private fun FavoriteChip(fav: Favorite, onClick: () -> Unit) {
                 tint = W.Accent,
             )
         },
-        colors = ChipDefaults.chipColors(backgroundColor = W.Surface),
+        colors = ChipDefaults.gradientBackgroundChipColors(
+            startBackgroundColor = (next?.color() ?: W.Accent).copy(alpha = 0.35f),
+            endBackgroundColor = W.Surface,
+        ),
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -430,84 +434,109 @@ private fun DeparturesScreen(store: FavoritesStore, fav: Favorite) {
 @Composable
 private fun DepartureCard(dep: Departure, now: Long, alertSet: Boolean, onClick: () -> Unit) {
     val minutes = Format.minutesUntil(dep.expected, now)
-    val badge = dep.color()
-    val badgeText = if (badge.luminance() > 0.55f) Color(0xFF0B1020) else Color.White
-    Box(
+    val line = if (dep.cancelled) W.Red else dep.color()
+    val badgeText = if (line.luminance() > 0.55f) Color(0xFF0B1020) else Color.White
+    val urgency = when {
+        dep.cancelled || dep.delayMin >= 5 -> W.Red
+        minutes <= 3 -> W.Yellow
+        dep.delayMin > 0 -> W.Orange
+        else -> W.Text
+    }
+    Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(
-                if (alertSet) Brush.linearGradient(listOf(Color(0xFF3A2F0B), W.Surface))
-                else Brush.linearGradient(listOf(W.SurfaceHigh, W.Surface))
+                if (alertSet) Brush.horizontalGradient(listOf(Color(0xFF3A2F0B), W.Surface))
+                else Brush.horizontalGradient(listOf(line.copy(alpha = 0.22f), W.Surface, W.Surface))
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp)
+            .height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .width(4.dp)
+                .fillMaxHeight()
+                .background(line)
+        )
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(start = 10.dp, top = 8.dp, bottom = 8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    dep.line,
+                    color = badgeText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(line)
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+                val platform = dep.platform
+                if (platform != null) {
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        dep.line,
-                        color = badgeText,
-                        fontSize = 11.sp,
+                        "V.$platform",
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        color = if (dep.platformChanged) Color(0xFF0B1020) else W.Text,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(badge)
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                            .background(if (dep.platformChanged) W.Yellow else W.SurfaceHigh)
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
                     )
-                    if (alertSet) {
-                        Spacer(Modifier.width(4.dp))
-                        Text("📳", fontSize = 10.sp)
-                    }
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    dep.destination,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = W.Text,
-                    textDecoration = if (dep.cancelled) TextDecoration.LineThrough else null,
-                )
-                val info = buildString {
-                    append(Format.hhmm(dep.scheduled))
-                    dep.platform?.let { append(" · V.$it") }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(info, fontSize = 10.sp, color = if (dep.platformChanged) W.Yellow else W.TextDim)
-                    if (dep.delayMin > 0 && !dep.cancelled) {
-                        Text(
-                            "  +${dep.delayMin}'",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (dep.delayMin >= 5) W.Red else W.Orange,
-                        )
-                    }
+                if (alertSet) {
+                    Spacer(Modifier.width(4.dp))
+                    Text("📳", fontSize = 10.sp)
                 }
             }
-            Spacer(Modifier.width(6.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    when {
-                        dep.cancelled -> "✕"
-                        minutes <= 0 -> "0"
-                        minutes < 60 -> "$minutes"
-                        else -> Format.hhmm(dep.expected)
-                    },
-                    fontSize = if (minutes < 60 || dep.cancelled) 22.sp else 14.sp,
-                    fontWeight = FontWeight.Black,
-                    color = when {
-                        dep.cancelled -> W.Red
-                        minutes <= 2 -> W.Yellow
-                        else -> W.Text
-                    },
-                )
-                if (minutes < 60 && !dep.cancelled) {
-                    Text("min", fontSize = 9.sp, color = W.TextDim)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                dep.destination,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = W.Text,
+                textDecoration = if (dep.cancelled) TextDecoration.LineThrough else null,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(Format.hhmm(dep.scheduled), fontSize = 10.sp, color = W.TextDim)
+                if (dep.delayMin > 0 && !dep.cancelled) {
+                    Text(
+                        "  +${dep.delayMin}'",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (dep.delayMin >= 5) W.Red else W.Orange,
+                    )
+                } else if (dep.realtime && !dep.cancelled) {
+                    Text("  à l'heure", fontSize = 10.sp, color = W.Green)
                 }
+            }
+        }
+        Column(
+            horizontalAlignment = Alignment.End,
+            modifier = Modifier.padding(end = 12.dp, start = 4.dp),
+        ) {
+            Text(
+                when {
+                    dep.cancelled -> "✕"
+                    minutes <= 0 -> "0"
+                    minutes < 60 -> "$minutes"
+                    else -> Format.hhmm(dep.expected)
+                },
+                fontSize = if (minutes < 60 || dep.cancelled) 24.sp else 14.sp,
+                fontWeight = FontWeight.Black,
+                color = urgency,
+            )
+            if (minutes < 60 && !dep.cancelled) {
+                Text("min", fontSize = 9.sp, color = W.TextDim)
             }
         }
     }
