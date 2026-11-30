@@ -1,9 +1,11 @@
 package be.transitwatch.mobile
 
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -38,15 +40,24 @@ private val colors = darkColorScheme(
     error = Tw.Red,
 )
 
+// Tous les textes sont blancs par défaut (le fond de l'app est sombre)
 private val typography = Typography(
-    headlineLarge = TextStyle(fontSize = 32.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.5).sp),
-    headlineSmall = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold),
-    titleMedium = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
-    bodyMedium = TextStyle(fontSize = 15.sp),
+    headlineLarge = TextStyle(fontSize = 32.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.5).sp, color = Tw.Text),
+    headlineSmall = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Tw.Text),
+    titleMedium = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Tw.Text),
+    bodyLarge = TextStyle(fontSize = 16.sp, color = Tw.Text),
+    bodyMedium = TextStyle(fontSize = 15.sp, color = Tw.Text),
+    labelLarge = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
     labelMedium = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
 )
 
 @Composable
 fun TransitTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = colors, typography = typography, content = content)
+    MaterialTheme(colorScheme = colors, typography = typography) {
+        // Couleur de texte par défaut : blanc, pour tous les textes sans couleur précisée
+        CompositionLocalProvider(
+            LocalContentColor provides Tw.Text,
+            content = content,
+        )
+    }
 }

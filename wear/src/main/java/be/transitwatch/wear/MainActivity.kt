@@ -149,12 +149,13 @@ fun WearApp() {
     }
 
     MaterialTheme(colors = wearColors) {
+      androidx.compose.runtime.CompositionLocalProvider(androidx.wear.compose.material.LocalContentColor provides W.Text) {
         if (!allowed) {
             LockedScreen(accessMessage) {
                 ConfigSync.pull(context)
                 AccessEvents.changed()
             }
-            return@MaterialTheme
+            return@CompositionLocalProvider
         }
         SwipeDismissableNavHost(navController = nav, startDestination = "home") {
             composable("home") {
@@ -167,6 +168,7 @@ fun WearApp() {
             }
         }
     }
+      }
 }
 
 // ------------------------------------------------------------------ Accès
